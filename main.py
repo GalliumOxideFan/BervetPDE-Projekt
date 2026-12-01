@@ -11,30 +11,49 @@ res = [100,100] # grid resolution
 fT = 10 # final time
 
 nu = 1 # viscocity
+rho = 1 # density
 
-def divergence(u, i, j, h):
+def divergence(u, i, j, t, h):
     hx, hy = h
-    div = (u[0, i, j]-u[0,i-1,j])/hx+(u[1,i,j]-u[1,i,j-1])/hy
+    div = (u[0, i, j, t]-u[0,i-1,j,t])/hx+(u[1,i,j,t]-u[1,i,j-1,t])/hy
     return div
 
-def pGradient(p, i, j, h):
+def pGradient(p, i, j, t, h):
     hx, hy = h
-    dpdx = (p[i+1,j]-p[i,j])/hx
-    dpdy = (p[i,j+1]-p[i,j])/hy
+    dpdx = (p[i+1,j,t]-p[i,j,t])/hx
+    dpdy = (p[i,j+1,t]-p[i,j,t])/hy
     return np.array([dpdx,dpdy])
 
-def diffusion(u, i, j, h):
+def diffusion(u, i, j,t, h):
     hx, hy = h
+    u = u[:,:,:,t]
     lapU = (u[0,i+1,j]-2*u[0,i,j]+u[0, i-1, j])/hx**2 + (u[0,i,j+1]-2*u[0,i,j]+u[0, i, j-1])/hy**2
     lapV = (u[1,i, j+1]-2*u[1,i,j]+u[1,i,j+1])/hy**2 + (u[1, i+1, j]-2*u[1,i,j]+u[1, i-1, j])/hx**2
     return np.array([lapU, lapV])
 
-def convection(u, i, j, h):
+def convection(u, i, j, t, h):
     hx, hy = h
-
+    u = u[:,:,:,t]
     uApprox = [1/4*(u[0,i,j+1]+u[0,i-1,j+1])+u[0,i,j]+u[0,i-1,j],
                1/4*(u[1,i+1,j]+u[1,i,j])+u[1,i+1,j-1]+u[1,i,j-1]]
 
     uConv = (u[0,i,j]*(u[0,i+1,j]-u[0,i-1,j])+uApprox[1]*(u[0,i,j+1]-u[0,i,j-1]))/(2*hx)
     vConv = (uApprox[0]*(u[1,i+1,j]-u[1,i-1,j])+u[1,i,j]*(u[1,i,j+1]-u[1,i,j-1]))/(2*hy)
     return np.array([uConv, vConv])
+
+def step(u,t, dt, h, rho, nu, p, f):
+    u = u[:,:,:,t]
+    hx, hy = h
+    def predic(u,i,j):
+        uStar = u[0,i,j]-dt*convection(u,i,j,h)[0]-dt/rho*pGradient(p,i,j,h)+dt*f-nu*dt*diffusion(u,i,j,h)
+        return uStar
+
+    def uUpdate(u, uStar,phi,i,j):
+        uNew = [uStar[0,i,j]-dt/(2*hx*rho)*(phi[i+1,j]-phi[i-1,j]),
+                uStar[1,i,j]-dt/(2*hy*rho)*(phi[i,j+1]-phi[i,j-1])]
+        return uNew
+
+    def pUpdate(p, phi, i, j):
+        pNew = p[i,j]+phi[i,j]
+        return pNew
+    return
