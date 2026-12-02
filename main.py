@@ -57,3 +57,21 @@ def step(u,t, dt, h, rho, nu, p, f):
         pNew = p[i,j]+phi[i,j]
         return pNew
     return
+
+
+def Poisson(u_star):
+    N = res[0]
+    T = scipy.sparse.diags([np.ones(N-1), -2*np.ones(N), np.ones(N-1)],
+    [-1,0,1], format="csc")                
+    I = scipy.sparse.eye(N, format='csc')
+    L = scipy.sparse.kron(T, I) + scipy.sparse.kron(I, T) # Sparse matrix for phi coeffs
+
+    RHS = np.zeros((N,N))
+    for j in range(N):
+        for i in range(N):
+            RHS[i,j] = - u_star[0,i,j] + u_star[0,i+1,j] - u_star[1,i,j] + u_star[1,i,j+1]
+    RHS = RHS.flatten() # Right hand side of linear system, not taking BC into account
+
+    phi = scipy.sparse.linalg.spsolve(L,RHS) # Solve linear system for phi
+    phi = phi.reshape((N,N))
+    return phi 
