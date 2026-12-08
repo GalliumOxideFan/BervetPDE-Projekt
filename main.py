@@ -2,20 +2,33 @@ import numpy as np
 import scipy
 import matplotlib.pyplot as plt
 
-#params
-hx = 0.01 # spatial step size x direction
-hy = hx # spatial step size y direction
-dt = 0.1 # time step size
+# Define MAC grid
+Lx = 1
+Ly = 1
+Nx = 10
+Ny = 10
+hx = Lx/Nx
+hy = Ly/Ny
+# Create cell faced coordinates
+xf = np.linspace(0,Lx,Nx+1)
+yf = np.linspace(0,Ly,Ny+1)
+# Create cell centered coordinates
+xc = np.linspace(hx/2,Lx-hx/2,Nx)
+yc = np.linspace(hy/2,Ly-hy/2,Ny)
+# Create meshgrids for preassure, horizontal velocity and vertical veolocity
+Xp,Yp = np.meshgrid(xc,yc,indexing='ij')
+Xu,Yu = np.meshgrid(xf,yc,indexing='ij')
+Xv,Yv = np.meshgrid(xc,yf,indexing='ij')
 
-res = [100,100] # grid resolution
 fT = 10 # final time
 
 nu = 1 # viscocity
 rho = 1 # density
 
-def divergence(u, i, j, t, h):
+def divergence(u, i, j, t, h): 
     hx, hy = h
-    div = (u[0, i, j, t]-u[0,i-1,j,t])/hx+(u[1,i,j,t]-u[1,i,j-1,t])/hy
+    # i is the point -1/2 from i,j.
+    div = (u[0, i+1, j, t]-u[0,i,j,t])/hx+(u[1,i,j+1,t]-u[1,i,j,t])/hy
     return div
 
 def pGradient(p, i, j, t, h):
@@ -47,8 +60,9 @@ def step(u,t, dt, h, rho, nu, p, f):
     def predic(u,i,j):
         uStar = u[0,i,j]-dt*convection(u,i,j,h)[0]-dt/rho*pGradient(p,i,j,h)+dt*f-nu*dt*diffusion(u,i,j,h)
         return uStar
-
-    def uUpdate(u, uStar,phi,i,j):
+    
+    def uUpdate(u, uStar,i,j):
+        phi = Poisson(uStar)
         uNew = [uStar[0,i,j]-dt/(2*hx*rho)*(phi[i+1,j]-phi[i-1,j]),
                 uStar[1,i,j]-dt/(2*hy*rho)*(phi[i,j+1]-phi[i,j-1])]
         return uNew
