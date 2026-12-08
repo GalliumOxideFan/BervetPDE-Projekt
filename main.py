@@ -9,6 +9,7 @@ Nx = 10
 Ny = 10
 hx = Lx/Nx
 hy = Ly/Ny
+h = np.array([hx,hy])
 # Create cell faced coordinates
 xf = np.linspace(0,Lx,Nx+1)
 yf = np.linspace(0,Ly,Ny+1)
