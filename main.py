@@ -25,34 +25,108 @@ fT = 10 # final time
 nu = 1 # viscocity
 rho = 1 # density
 
-def divergence(u, i, j, t, h): 
-    hx, hy = h
-    # i is the point -1/2 from i,j.
-    div = (u[0, i+1, j, t]-u[0,i,j,t])/hx+(u[1,i,j+1,t]-u[1,i,j,t])/hy
-    return div
 
-def pGradient(p, i, j, t, h):
-    hx, hy = h
-    dpdx = (p[i+1,j,t]-p[i,j,t])/hx
-    dpdy = (p[i,j+1,t]-p[i,j,t])/hy
-    return np.array([dpdx,dpdy])
 
-def diffusion(u, i, j,t, h):
-    hx, hy = h
-    u = u[:,:,:,t]
-    lapU = (u[0,i+1,j]-2*u[0,i,j]+u[0, i-1, j])/hx**2 + (u[0,i,j+1]-2*u[0,i,j]+u[0, i, j-1])/hy**2
-    lapV = (u[1,i, j+1]-2*u[1,i,j]+u[1,i,j+1])/hy**2 + (u[1, i+1, j]-2*u[1,i,j]+u[1, i-1, j])/hx**2
-    return np.array([lapU, lapV])
+def divergence(u, v, h): 
+    h1, h2 = h
+    ux = (u[1:, :] - u[:-1, :]) / h1
+    vy = (v[:, 1:] - v[:, :-1]) / h2
+    return ux + vy
 
-def convection(u, i, j, t, h):
-    hx, hy = h
-    u = u[:,:,:,t]
-    uApprox = [1/4*(u[0,i,j+1]+u[0,i-1,j+1])+u[0,i,j]+u[0,i-1,j],
-               1/4*(u[1,i+1,j]+u[1,i,j])+u[1,i+1,j-1]+u[1,i,j-1]]
+def pGradient(p, h):
+    h1, h2 = h
+    px = (p[1:, :] - p[:-1, :]) / h1
+    py = (p[:, 1:] - p[:, :-1]) / h2
+    return px, py
 
-    uConv = (u[0,i,j]*(u[0,i+1,j]-u[0,i-1,j])+uApprox[1]*(u[0,i,j+1]-u[0,i,j-1]))/(2*hx)
-    vConv = (uApprox[0]*(u[1,i+1,j]-u[1,i-1,j])+u[1,i,j]*(u[1,i,j+1]-u[1,i,j-1]))/(2*hy)
-    return np.array([uConv, vConv])
+def diffusion(u, v, ug, vg, h):
+    h1,h2=h
+    # Horizontal velocity
+    uxx = (u[2:, :] - 2*u[1:-1, :] + u[:-2, :]) / h1**2
+    uyy = (ug[1:-1, 2:] - 2*ug[1:-1, 1:-1] + ug[1:-1, :-2]) / h2**2
+    # Vertical velocity
+    vxx = (vg[2:, 1:-1] - 2*vg[1:-1, 1:-1] + vg[:-2, 1:-1]) / h1**2
+    vyy = (v[:, 2:] - 2*v[:, 1:-1] + v[:, :-2]) / h2**2
+    return uxx + uyy, vxx + vyy
+
+def convection(u, v, ug, vg, h):
+    h1, h2 = h
+    # Derivatives of u at interior u-locations
+    ux = (u[2:, :] - u[:-2, :]) / (2*h1)
+    uy = (ug[1:-1, 2:] - ug[1:-1, :-2]) / (2*h2)
+    # Interpolate v to u-locations
+    v_at_uloc = 0.25 * (v[:-1, :-1] + v[:-1, 1:] + v[1:, :-1] + v[1:, 1:])
+    Cu = u[1:-1, :] * ux + v_at_uloc * uy
+    # Derivatives of v at interior v-locations
+    vx = (vg[2:, 1:-1] - vg[:-2, 1:-1]) / (2*h1)
+    vy = (v[:, 2:] - v[:, :-2]) / (2*h2)
+    # Interpolate u to v-locations
+    u_at_vloc = 0.25 * (u[:-1, :-1] + u[1:, :-1] + u[:-1, 1:] + u[1:, 1:])
+    Cv = u_at_vloc * vx + v[:, 1:-1] * vy
+    return Cu, Cv
+
+def velocity_BC(u, v, H, U, problem, predictor = False):
+    N2 = u.shape[1]
+    # Normal velocity at bottom and top walls
+    v[:, 0] = 0.0
+    v[:, -1] = 0.0
+    if problem == 'cavity':
+    # Stationary left and right walls
+        u[0, :] = 0.0
+        u[-1, :] = 0.0
+    elif problem == 'channel':
+        # Parabolic inlet velocity
+        y = (np.arange(N2) + 0.5) * H / N2
+        u[0, :] = 4 * U * (y / H) * (1 - y / H)
+        # Approximate outlet condition, imposed only during prediction
+    if predictor:
+        u[-1, :] = u[-2, :]
+
+def ghost_values(u, v, U, problem):
+    N1 = v.shape[0]
+    N2 = u.shape[1]
+    # Add ghost layers in the y-direction for u
+    ug = np.zeros((N1 + 1, N2 + 2))
+    ug[:, 1:-1] = u
+    # Add ghost layers in the x-direction for v
+    vg = np.zeros((N1 + 2, N2 + 1))
+    vg[1:-1, :] = v
+    # Bottom wall: u = 0
+    ug[:, 0] = -u[:, 0]
+    # Left wall or inlet: v = 0
+    vg[0, :] = -v[0, :]
+    if problem =='cavity':
+        # Moving top wall: u = U
+        ug[:, -1] = 2 * U - u[:, -1]
+        # Stationary right wall: v = 0
+        vg[-1, :] = -v[-1, :]
+    elif problem == 'channel':
+        # Stationary top wall: u = 0
+        ug[:, -1] = -u[:, -1]
+        # Outlet: dv/dx = 0
+        vg[-1, :] = v[-1, :]
+    return ug, vg
+
+def predictoin_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem):
+    N1, N2 = p.shape
+    # -------------------------------------------------
+    4
+    # Step 1: Evaluate spatial differential operators
+    # -------------------------------------------------
+    ug, vg = ghost_values(u, v, U, problem)
+    Cu, Cv = convection(u, v, ug, vg, h1, h2)
+    Lu, Lv = diffusion(u, v, ug, vg, h1, h2)
+    px, py = pGradient(p, h1, h2)
+    # -------------------------------------------------
+    # Step 2: Prediction
+    # -------------------------------------------------
+    us = u.copy()
+    vs = v.copy()
+    us[1:-1, :] = u[1:-1, :] + dt * (-Cu - px/rho + nu*Lu)
+    vs[:, 1:-1] = v[:, 1:-1] + dt * (-Cv - py/rho + nu*Lv)
+    # Impose boundary conditions on predicted velocities
+    velocity_BC(us, vs, H, U, problem, predictor = True)
+    return us, vs
 
 def step(u,t, dt, h, rho, nu, p, f):
     u = u[:,:,:,t]
