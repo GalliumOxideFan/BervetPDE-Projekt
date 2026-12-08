@@ -73,8 +73,8 @@ def velocity_BC(u, v, H, U, problem, predictor = False):
         y = (np.arange(N2) + 0.5) * H / N2
         u[0, :] = 4 * U * (y / H) * (1 - y / H)
         # Approximate outlet condition, imposed only during prediction
-    if predictor:
-        u[-1, :] = u[-2, :]
+        if predictor:
+            u[-1, :] = u[-2, :]
 
 def ghost_values(u, v, U, problem):
     N1 = v.shape[0]
@@ -266,7 +266,7 @@ def velPlot(u,v, x, y, rho):
     uCentered = 1/2*(u[1:,:]+u[:-1,:])
     vCentered = 1/2*(v[:,1:]+v[:,:-1])
     print(x.shape, uCentered.shape,vCentered.shape)
-    plt.streamplot(x, y, uCentered, vCentered, rho)
+    plt.streamplot(x, y, uCentered.T, vCentered.T, rho)
     plt.show()
 
 
