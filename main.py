@@ -217,14 +217,21 @@ def time_step(u, v, h, nu, C = 0.5):
     dt = C * min(dt_conv, dt_diff, dt_cd)
     return dt
 
-def simulate(gridSize, N, dt, tStop, u0, v0, p0):
+def simulate(gridSize, N, dt, tStop, p0, f0, problemType):
     #params
     fT = 10 # final time
     nu = 1 # viscocity
     rho = 1 # density
 
-    def initialise(gridSize, N):
+    def initialise(gridSize, N, f0, p0):
         Lx, Ly = gridSize
         Nx,Ny=N
         h, Xp, Yp, Xu, Yu, Xv, Yv = MAC(Lx, Ly, Nx, Ny)
+        v = f0(Xv,Yv)
+        u = f0(Xu,Yu)
+        p = p0(Xp,Yp)
+        return h, u, v, p
+
+    h, u, v, p = initialise(gridSize, N, f0, p0)
+    A = Poisson(N[0],N[1],h[0],h[1],problemType)
     
