@@ -101,7 +101,7 @@ def ghost_values(u, v, U, problem):
         vg[-1, :] = v[-1, :]
     return ug, vg
 
-def predictoin_step(u, v, p, h, H, U, rho, nu, dt, problem):
+def prediction_step(u, v, p, h, H, U, rho, nu, dt, problem):
     N1, N2 = p.shape
     h1,h2=h
     # -------------------------------------------------
@@ -123,24 +123,18 @@ def predictoin_step(u, v, p, h, H, U, rho, nu, dt, problem):
     velocity_BC(us, vs, H, U, problem, predictor = True)
     return us, vs
 
-def step(u,t, dt, h, rho, nu, p, f):
-    u = u[:,:,:,t]
-    hx, hy = h
-    def predic(u,i,j):
-        uStar = u[0,i,j]-dt*convection(u,i,j,h)[0]-dt/rho*pGradient(p,i,j,h)+dt*f-nu*dt*diffusion(u,i,j,h)
-        return uStar
-    
-    def uUpdate(u, uStar,i,j):
-        phi = Poisson(uStar)
-        uNew = [uStar[0,i,j]-dt/(2*hx*rho)*(phi[i+1,j]-phi[i-1,j]),
-                uStar[1,i,j]-dt/(2*hy*rho)*(phi[i,j+1]-phi[i,j-1])]
-        return uNew
-
-    def pUpdate(p, phi, i, j):
-        pNew = p[i,j]+phi[i,j]
-        return pNew
-    return
-
+def projection_step(us, vs, p, h, H, U, rho, nu, dt, solve_poisson, problem):
+    N1, N2 = p.shape
+    h1,h2=h
+    # Divergence before projection
+    div_star = divergence(us, vs, h1, h2)
+    # -------------------------------------------------
+    # Solving Poisson equation
+    # -------------------------------------------------
+    b = (rho/dt) * div_star
+    # Convert the 2D array to a vector
+    rhs = b.flatten(order='F')
+    # Pressure reference for pure Neumann conditions
 
 def Poisson(Nx, Ny, hx, hy, problem):
     N = Nx*Ny
@@ -182,3 +176,29 @@ def Poisson(Nx, Ny, hx, hy, problem):
     # convert A to csc format and return it
     return A.tocsc()
 
+def time_step(u, v, h, nu, C = 0.5):
+    h1,h2=h
+    umax = np.max(np.abs(u))
+    vmax = np.max(np.abs(v))
+    # Convective restriction
+    speed = umax/h1 + vmax/h2
+    dt_conv = 1/speed if speed > 0 else np.inf
+    # Diffusive restriction
+    dt_diff = 1 / (2*nu*(1/h1**2 + 1/h2**2))
+    # Additional convection-diffusion restriction
+    speed2 = umax**2 + vmax**2
+    dt_cd = 2*nu/speed2 if speed2 > 0 else np.inf
+    dt = C * min(dt_conv, dt_diff, dt_cd)
+    return dt
+
+def simulate(gridSize, N, dt, tStop, u0, v0, p0):
+    #params
+    fT = 10 # final time
+    nu = 1 # viscocity
+    rho = 1 # density
+
+    def initialise(gridSize, N):
+        Lx, Ly = gridSize
+        Nx,Ny=N
+        h, Xp, Yp, Xu, Yu, Xv, Yv = MAC(Lx, Ly, Nx, Ny)
+    
