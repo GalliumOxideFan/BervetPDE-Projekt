@@ -109,9 +109,9 @@ def prediction_step(u, v, p, h, H, U, rho, nu, dt, problem):
     # Step 1: Evaluate spatial differential operators
     # -------------------------------------------------
     ug, vg = ghost_values(u, v, U, problem)
-    Cu, Cv = convection(u, v, ug, vg, h1, h2)
-    Lu, Lv = diffusion(u, v, ug, vg, h1, h2)
-    px, py = pGradient(p, h1, h2)
+    Cu, Cv = convection(u, v, ug, vg, h)
+    Lu, Lv = diffusion(u, v, ug, vg, h)
+    px, py = pGradient(p, h)
     # -------------------------------------------------
     # Step 2: Prediction
     # -------------------------------------------------
@@ -127,7 +127,7 @@ def projection_step(us, vs, p, h, H, U, rho, nu, dt, solve_poisson, problem):
     N1, N2 = p.shape
     h1,h2=h
     # Divergence before projection
-    div_star = divergence(us, vs, h1, h2)
+    div_star = divergence(us, vs, h)
     # -------------------------------------------------
     # Solving Poisson equation
     # -------------------------------------------------
@@ -144,7 +144,7 @@ def projection_step(us, vs, p, h, H, U, rho, nu, dt, solve_poisson, problem):
     # -------------------------------------------------
     # Velocity correction
     # -------------------------------------------------
-    phix, phiy = pGradient(phi, h1, h2)
+    phix, phiy = pGradient(phi, h)
     un = us.copy()
     vn = vs.copy()
     un[1:-1, :] = us[1:-1, :] - (dt/rho)*phix
@@ -159,7 +159,7 @@ def projection_step(us, vs, p, h, H, U, rho, nu, dt, solve_poisson, problem):
     # -------------------------------------------------
     pn = p + phi
     # Divergence after projection
-    div_new = divergence(un, vn, h1, h2)
+    div_new = divergence(un, vn, h)
     return un, vn, pn, div_star, div_new
 
 def Poisson(Nx, Ny, hx, hy, problem):
@@ -217,12 +217,7 @@ def time_step(u, v, h, nu, C = 0.5):
     dt = C * min(dt_conv, dt_diff, dt_cd)
     return dt
 
-def simulate(gridSize, N, dt, tStop, p0, f0, problemType):
-    #params
-    fT = 10 # final time
-    nu = 1 # viscocity
-    rho = 1 # density
-
+def simulate(gridSize, N, tStop, p0, f0, problemType, U, nu, rho):
     def initialise(gridSize, N, f0, p0):
         Lx, Ly = gridSize
         Nx,Ny=N
@@ -232,6 +227,70 @@ def simulate(gridSize, N, dt, tStop, p0, f0, problemType):
         p = p0(Xp,Yp)
         return h, u, v, p
 
+    def solvePoisson(rhs):
+        # Ax = rhs
+        x = scipy.sparse.linalg.spsolve(A,rhs)
+        return x
+
     h, u, v, p = initialise(gridSize, N, f0, p0)
     A = Poisson(N[0],N[1],h[0],h[1],problemType)
-    
+
+    t = [0]
+    Lx, Ly = gridSize
+    divMaxStar = []
+    divMax = []
+    Emass = []
+
+    while t[-1]<tStop:
+        dt = time_step(u,v,h,nu)
+        H = Ly
+
+        #Qin = h[1]*np.sum(u[1,:])
+        #Qout = h[1]*np.sum(u[Lx+1,:])
+        #Emass.append(np.abs(Qout-Qin)/np.abs(Qin))
+        
+        uStar, vStar = prediction_step(u,v,p,h,H,U,rho,nu,dt,problemType)
+        u, v, p, divStar, divNew = projection_step(uStar,vStar,p,h,H,U,rho,nu,dt,solvePoisson,problemType)
+        divMax.append(divNew)
+        divMaxStar.append(divStar)
+        
+        t.append(t[-1]+dt)
+    return u, v, divMax,divMaxStar, t
+
+def plotDiv(divMax,divMaxStar, t):
+    plt.plot(t, divMax)
+    plt.plot(t, divMaxStar)
+    plt.show()
+
+def velPlot(u,v, x, y, rho):
+    uCentered = 1/2*(u[1:,:]+u[:-1,:])
+    vCentered = 1/2*(v[:,1:]+v[:,:-1])
+    print(x.shape, uCentered.shape,vCentered.shape)
+    plt.streamplot(x, y, uCentered, vCentered, rho)
+    plt.show()
+
+
+
+
+
+
+
+
+
+
+
+
+########################
+# Example problem 1
+def f0(x,y):
+    return np.zeros(x.shape)
+def p0(x,y):
+    return np.zeros(x.shape)
+gridSize = np.array([1,1])
+nu = 0.004
+rho = 1
+U = 1
+N = [100,100]
+tStop = 0.3
+u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,'cavity',U,nu,rho)
+velPlot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho)
