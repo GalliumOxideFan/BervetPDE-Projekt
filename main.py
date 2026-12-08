@@ -142,85 +142,43 @@ def step(u,t, dt, h, rho, nu, p, f):
     return
 
 
-def Poisson(u_star):
-    N = res[0]
-    T = scipy.sparse.diags([np.ones(N-1), -2*np.ones(N), np.ones(N-1)],
-    [-1,0,1], format="csc")                
-    I = scipy.sparse.eye(N, format='csc')
-    L = scipy.sparse.kron(T, I) + scipy.sparse.kron(I, T) # Sparse matrix for phi coeffs
+def Poisson(Nx, Ny, hx, hy, problem):
+    N = Nx*Ny
+    A = scipy.sparse.lil_matrix((N,N))
 
-    RHS = np.zeros((N,N))
-    for j in range(N):
-        for i in range(N):
-            RHS[i,j] = - u_star[0,i,j] + u_star[0,i+1,j] - u_star[1,i,j] + u_star[1,i,j+1]
-    RHS = RHS.flatten() # Right hand side of linear system, not taking BC into account
+    ax = 1 / hx**2
+    ay = 1 / hy**2
 
-    phi = scipy.sparse.linalg.spsolve(L,RHS) # Solve linear system for phi
-    phi = phi.reshape((N,N))
-    return phi 
+    for j in range(Ny):
+        for i in range(Nx):
+            k = i + Nx*j
 
-def projection_step(us, vs, p, h, H, U, rho, nu, dt, solve_poisson, problem):
-    N1, N2 = p.shape
-    h1,h2=h
-    # Divergence before projection
-    div_star = divergence(us, vs, h1, h2)
-    # -------------------------------------------------
-    # Solving Poisson equation
-    # -------------------------------------------------
-    b = (rho/dt) * div_star
-    # Convert the 2D array to a vector
-    rhs = b.flatten(order='F')
-    # Pressure reference for pure Neumann conditions
+            # West neighbor
+            if i > 0:
+                A[k, k-1] = ax
+                A[k, k] -= ax
+            # East neighbor
+            if i < Nx-1:
+                A[k, k+1] = ax
+                A[k, k] -= ax
+
+            elif problem == 'channel': # Dirichlet condition: phi = 0 at outlet
+                A[k, k] -= 2*ax
+
+            # South neighbor
+            if j > 0:
+                A[k, k-Nx] = ay
+                A[k, k] -= ay
+            # North neighbor
+            if j < Ny-1:
+                A[k, k+Nx] = ay
+                A[k, k] -= ay
+
+    # Remove the constant null space for the cavity
     if problem == 'cavity':
-        rhs[0] = 0.0
-        # Solve the Poisson equation
-        phi = solve_poisson(rhs)
-        # Convert the solution back to a 2D array
-        phi = phi.reshape((N1, N2), order='F')
-        # -------------------------------------------------
-        # Velocity correction
-        # -------------------------------------------------
-        phix, phiy = pGradient(phi, h1, h2)
-        un = us.copy()
-        vn = vs.copy()
-        un[1:-1, :] = us[1:-1, :] - (dt/rho)*phix
-        vn[:, 1:-1] = vs[:, 1:-1] - (dt/rho)*phiy
-    # Correct the outlet normal velocity
-    if problem == 'channel':
-        un[-1, :] = us[-1, :] + (2*dt/(rho*h1)) * phi[-1, :]
-        # Preserve prescribed normal velocities
-        velocity_BC(un, vn, H, U, problem, predictor = False)
-        # -------------------------------------------------
-        # Pressure update
-        # -------------------------------------------------
-        pn = p + phi
-        # Divergence after projection
-        div_new = divergence(un, vn, h1, h2)
-    return un, vn, pn, div_star, div_new
+        A[0, :] = 0.0
+        A[0, 0] = 1.0
 
-def time_step(u, v, h, nu, C = 0.5):
-    h1,h2=h
-    umax = np.max(np.abs(u))
-    vmax = np.max(np.abs(v))
-    # Convective restriction
-    speed = umax/h1 + vmax/h2
-    dt_conv = 1/speed if speed > 0 else np.inf
-    # Diffusive restriction
-    dt_diff = 1 / (2*nu*(1/h1**2 + 1/h2**2))
-    # Additional convection-diffusion restriction
-    speed2 = umax**2 + vmax**2
-    dt_cd = 2*nu/speed2 if speed2 > 0 else np.inf
-    dt = C * min(dt_conv, dt_diff, dt_cd)
-    return dt
+    # convert A to csc format and return it
+    return A.tocsc()
 
-def simulate(gridSize, N, dt, tStop, u0, v0, p0):
-    #params
-    fT = 10 # final time
-    nu = 1 # viscocity
-    rho = 1 # density
-
-    def initialise(gridSize, N):
-        Lx, Ly = gridSize
-        Nx,Ny=N
-        h, Xp, Yp, Xu, Yu, Xv, Yv = MAC(Lx, Ly, Nx, Ny)
-    
