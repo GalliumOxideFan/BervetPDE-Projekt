@@ -135,6 +135,32 @@ def projection_step(us, vs, p, h, H, U, rho, nu, dt, solve_poisson, problem):
     # Convert the 2D array to a vector
     rhs = b.flatten(order='F')
     # Pressure reference for pure Neumann conditions
+    if problem == 'cavity':
+        rhs[0] = 0.0
+    # Solve the Poisson equation
+    phi = solve_poisson(rhs)
+    # Convert the solution back to a 2D array
+    phi = phi.reshape((N1, N2), order='F')
+    # -------------------------------------------------
+    # Velocity correction
+    # -------------------------------------------------
+    phix, phiy = pGradient(phi, h1, h2)
+    un = us.copy()
+    vn = vs.copy()
+    un[1:-1, :] = us[1:-1, :] - (dt/rho)*phix
+    vn[:, 1:-1] = vs[:, 1:-1] - (dt/rho)*phiy
+    # Correct the outlet normal velocity
+    if problem == 'channel':
+        un[-1, :] = us[-1, :] + (2*dt/(rho*h1)) * phi[-1, :]
+    # Preserve prescribed normal velocities
+    velocity_BC(un, vn, H, U, problem, predictor = False)
+    # -------------------------------------------------
+    # Pressure update
+    # -------------------------------------------------
+    pn = p + phi
+    # Divergence after projection
+    div_new = divergence(un, vn, h1, h2)
+    return un, vn, pn, div_star, div_new
 
 def Poisson(Nx, Ny, hx, hy, problem):
     N = Nx*Ny
