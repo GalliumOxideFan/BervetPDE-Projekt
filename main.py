@@ -80,16 +80,17 @@ def velocity_BC(u, v, H, L, U, problem, stepsize = np.array([0,0]), predictor = 
     # Stationary block in botom left corner
         stepsizeX,stepsizeY = stepsize
         # Parabolic inlet velocity
-        y = (np.arange(int(stepsizeY*N2/H),N2,1)+0.5) * (H-stepsizeY) / (N2-int(stepsizeY*N2/H))
-        u[0,int(stepsizeY*N2/H) :] = 4 * U * (y / (H-stepsizeY)) * (1 - y / (H-stepsizeY))
+        Hin = H - stepsizeY
+        y = (np.arange(N2) + 0.5) * H / N2 
+        u[0, :] = 4 * U * ((y-stepsizeY) / Hin) * (1 - (y-stepsizeY) / Hin)
         # Approximate outlet condition, imposed only during prediction
         if predictor:
             u[-1, :] = u[-2, :]
         # Normal velocities at step faces
-        u[int(stepsizeX*N1/L),:int(stepsizeY*N2/H)] = 0.0
-        v[:int(stepsizeX*N1/L),int(stepsizeY*N2/H)] = 0.0
+        u[:int(stepsizeX*N1/L),:int(stepsizeY*N2/H)] = 0.0
+        v[:int(stepsizeX*N1/L),:int(stepsizeY*N2/H)] = 0.0
 
-def ghost_values(u, v, U, problem):
+def ghost_values(u, v, U, problem, Is, Js):
     N1 = v.shape[0]
     N2 = u.shape[1]
     # Add ghost layers in the y-direction for u
@@ -111,17 +112,22 @@ def ghost_values(u, v, U, problem):
         # Stationary top wall: u = 0
         ug[:, -1] = -u[:, -1]
         # Outlet: dv/dx = 0
-        vg[-1, :] = v[-1, :]
+        vg[-1, :] = -v[-1, :]
+        if problem == 'step':
+            ug[:Is, Js] = u[:Is, Js+1]
+            vg[Is, :Js] = v[Is+1, :Js]
     return ug, vg
 
 def prediction_step(u, v, p, h, H, L, U, rho, nu, dt, problem, stepsize):
     N1, N2 = p.shape
     h1,h2=h
+    Is = int(stepsize[0]/h1)
+    Js = int(stepsize[1]/h2)
     # -------------------------------------------------
     4
     # Step 1: Evaluate spatial differential operators
     # -------------------------------------------------
-    ug, vg = ghost_values(u, v, U, problem)
+    ug, vg = ghost_values(u, v, U, problem, Is, Js)
     Cu, Cv = convection(u, v, ug, vg, h)
     Lu, Lv = diffusion(u, v, ug, vg, h)
     px, py = pGradient(p, h)
@@ -175,7 +181,7 @@ def projection_step(us, vs, p, h, H, L, U, rho, nu, dt, solve_poisson, problem, 
     div_new = divergence(un, vn, h)
     return un, vn, pn, div_star, div_new
 
-def Poisson(Nx, Ny, hx, hy, problem):
+def Poisson(Nx, Ny, hx, hy, problem, Is, Js):
     N = Nx*Ny
     A = scipy.sparse.lil_matrix((N,N))
 
@@ -207,10 +213,17 @@ def Poisson(Nx, Ny, hx, hy, problem):
                 A[k, k+Nx] = ay
                 A[k, k] -= ay
 
+            if problem == 'step':
+                if j <= Js and i <= Is:
+                    A[k,k] = 0.0
+
     # Remove the constant null space for the cavity
     if problem == 'cavity':
         A[0, :] = 0.0
         A[0, 0] = 1.0
+
+
+    
 
     # convert A to csc format and return it
     return A.tocsc()
@@ -246,7 +259,7 @@ def simulate(gridSize, N, tStop, p0, f0, problemType, U, nu, rho, stepsize = np.
         return x
 
     h, u, v, p = initialise(gridSize, N, f0, p0)
-    A = Poisson(N[0],N[1],h[0],h[1],problemType)
+    A = Poisson(N[0],N[1],h[0],h[1],problemType, stepsize[0]/h[0], stepsize[1]/h[1])
 
     t = [0]
     Lx, Ly = gridSize
@@ -292,22 +305,22 @@ def velPlot(u,v, x, y, rho):
 
 
 
-'''
+
 ########################
 # Example problem 1
-def f0(x,y):
-    return np.zeros(x.shape)
-def p0(x,y):
-    return np.zeros(x.shape)
-gridSize = np.array([1,1])
-nu = 0.004
-rho = 1
-U = 1
-N = [100,100]
-tStop = 0.3
-u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,'cavity',U,nu,rho)
-velPlot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho)
-'''
+# def f0(x,y):
+#     return np.zeros(x.shape)
+# def p0(x,y):
+#     return np.zeros(x.shape)
+# gridSize = np.array([1,1])
+# nu = 0.004
+# rho = 1
+# U = 1
+# N = [100,100]
+# tStop = 0.3
+# u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,'channel',U,nu,rho)
+# velPlot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho)
+
 
 ########################
 # Example problem 2
@@ -315,8 +328,8 @@ def f0(x,y):
     return np.zeros(x.shape)
 def p0(x,y):
     return np.zeros(x.shape)
-gridSize = np.array([1,1])
-stepsize = np.array([0.5,0.5])
+gridSize = np.array([6,1])
+stepsize = np.array([1,0.5])
 nu = 0.004
 rho = 1
 U = 1
