@@ -59,7 +59,8 @@ def convection(u, v, ug, vg, h):
     Cv = u_at_vloc * vx + v[:, 1:-1] * vy
     return Cu, Cv
 
-def velocity_BC(u, v, H, U, problem, predictor = False):
+def velocity_BC(u, v, H, L, U, problem, stepsize = np.array([0,0]), predictor = False):
+    N1 = u.shape[0]
     N2 = u.shape[1]
     # Normal velocity at bottom and top walls
     v[:, 0] = 0.0
@@ -75,6 +76,18 @@ def velocity_BC(u, v, H, U, problem, predictor = False):
         # Approximate outlet condition, imposed only during prediction
         if predictor:
             u[-1, :] = u[-2, :]
+    elif problem == 'step':
+    # Stationary block in botom left corner
+        stepsizeX,stepsizeY = stepsize
+        # Parabolic inlet velocity
+        y = (np.arange(int(stepsizeY*N2/H),N2,1)+0.5) * (H-stepsizeY) / (N2-int(stepsizeY*N2/H))
+        u[0,int(stepsizeY*N2/H) :] = 4 * U * (y / (H-stepsizeY)) * (1 - y / (H-stepsizeY))
+        # Approximate outlet condition, imposed only during prediction
+        if predictor:
+            u[-1, :] = u[-2, :]
+        # Normal velocities at step faces
+        u[int(stepsizeX*N1/L),:int(stepsizeY*N2/H)] = 0.0
+        v[:int(stepsizeX*N1/L),int(stepsizeY*N2/H)] = 0.0
 
 def ghost_values(u, v, U, problem):
     N1 = v.shape[0]
@@ -94,14 +107,14 @@ def ghost_values(u, v, U, problem):
         ug[:, -1] = 2 * U - u[:, -1]
         # Stationary right wall: v = 0
         vg[-1, :] = -v[-1, :]
-    elif problem == 'channel':
+    elif problem == 'channel' or problem == 'step':
         # Stationary top wall: u = 0
         ug[:, -1] = -u[:, -1]
         # Outlet: dv/dx = 0
         vg[-1, :] = v[-1, :]
     return ug, vg
 
-def prediction_step(u, v, p, h, H, U, rho, nu, dt, problem):
+def prediction_step(u, v, p, h, H, L, U, rho, nu, dt, problem, stepsize):
     N1, N2 = p.shape
     h1,h2=h
     # -------------------------------------------------
@@ -120,10 +133,10 @@ def prediction_step(u, v, p, h, H, U, rho, nu, dt, problem):
     us[1:-1, :] = u[1:-1, :] + dt * (-Cu - px/rho + nu*Lu)
     vs[:, 1:-1] = v[:, 1:-1] + dt * (-Cv - py/rho + nu*Lv)
     # Impose boundary conditions on predicted velocities
-    velocity_BC(us, vs, H, U, problem, predictor = True)
+    velocity_BC(us, vs, H, L, U, problem, stepsize, predictor = True)
     return us, vs
 
-def projection_step(us, vs, p, h, H, U, rho, nu, dt, solve_poisson, problem):
+def projection_step(us, vs, p, h, H, L, U, rho, nu, dt, solve_poisson, problem, stepsize):
     N1, N2 = p.shape
     h1,h2=h
     # Divergence before projection
@@ -150,10 +163,10 @@ def projection_step(us, vs, p, h, H, U, rho, nu, dt, solve_poisson, problem):
     un[1:-1, :] = us[1:-1, :] - (dt/rho)*phix
     vn[:, 1:-1] = vs[:, 1:-1] - (dt/rho)*phiy
     # Correct the outlet normal velocity
-    if problem == 'channel':
+    if problem == 'channel'or problem == 'step':
         un[-1, :] = us[-1, :] + (2*dt/(rho*h1)) * phi[-1, :]
     # Preserve prescribed normal velocities
-    velocity_BC(un, vn, H, U, problem, predictor = False)
+    velocity_BC(un, vn, H, L, U, problem, stepsize, predictor = False)
     # -------------------------------------------------
     # Pressure update
     # -------------------------------------------------
@@ -182,7 +195,7 @@ def Poisson(Nx, Ny, hx, hy, problem):
                 A[k, k+1] = ax
                 A[k, k] -= ax
 
-            elif problem == 'channel': # Dirichlet condition: phi = 0 at outlet
+            elif problem == 'channel' or problem == 'step': # Dirichlet condition: phi = 0 at outlet
                 A[k, k] -= 2*ax
 
             # South neighbor
@@ -217,7 +230,7 @@ def time_step(u, v, h, nu, C = 0.5):
     dt = C * min(dt_conv, dt_diff, dt_cd)
     return dt
 
-def simulate(gridSize, N, tStop, p0, f0, problemType, U, nu, rho):
+def simulate(gridSize, N, tStop, p0, f0, problemType, U, nu, rho, stepsize = np.array([0,0])):
     def initialise(gridSize, N, f0, p0):
         Lx, Ly = gridSize
         Nx,Ny=N
@@ -249,8 +262,8 @@ def simulate(gridSize, N, tStop, p0, f0, problemType, U, nu, rho):
         #Qout = h[1]*np.sum(u[Lx+1,:])
         #Emass.append(np.abs(Qout-Qin)/np.abs(Qin))
         
-        uStar, vStar = prediction_step(u,v,p,h,H,U,rho,nu,dt,problemType)
-        u, v, p, divStar, divNew = projection_step(uStar,vStar,p,h,H,U,rho,nu,dt,solvePoisson,problemType)
+        uStar, vStar = prediction_step(u,v,p,h,H,Lx,U,rho,nu,dt,problemType,stepsize)
+        u, v, p, divStar, divNew = projection_step(uStar,vStar,p,h,H,Lx,U,rho,nu,dt,solvePoisson,problemType,stepsize)
         divMax.append(divNew)
         divMaxStar.append(divStar)
         
@@ -279,7 +292,7 @@ def velPlot(u,v, x, y, rho):
 
 
 
-
+'''
 ########################
 # Example problem 1
 def f0(x,y):
@@ -293,4 +306,21 @@ U = 1
 N = [100,100]
 tStop = 0.3
 u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,'cavity',U,nu,rho)
+velPlot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho)
+'''
+
+########################
+# Example problem 2
+def f0(x,y):
+    return np.zeros(x.shape)
+def p0(x,y):
+    return np.zeros(x.shape)
+gridSize = np.array([1,1])
+stepsize = np.array([0.5,0.5])
+nu = 0.004
+rho = 1
+U = 1
+N = [100,100]
+tStop = 0.3
+u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,'step',U,nu,rho,stepsize)
 velPlot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho)
