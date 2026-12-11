@@ -267,6 +267,8 @@ def simulate(gridSize, N, tStop, p0, f0, problemType, U, nu, rho, stepsize = np.
         divMaxStar.append(divStar)
         
         t.append(t[-1]+dt)
+    divMaxStar = np.max(np.abs(divMaxStar))
+    divMax = np.max(np.abs(divMax))
     return u, v, divMax,divMaxStar, t
 
 def plotDiv(divMax,divMaxStar, t):
@@ -281,24 +283,23 @@ def streamPlot(u,v, x, y, rho,type):
     plt.title(f'Fluid stream of simulation type: {type}')
     plt.show()
 
-def velPlot(u, v, x, y,type, s=6):
+def velPlot(u, v, x, y,type, s=8):
     # staggered -> cell centers; both are shape (nx, ny)
     uC = 0.5 * (u[1:, :] + u[:-1, :])
     vC = 0.5 * (v[:, 1:] + v[:, :-1])
     mag = np.hypot(uC, vC)
-    aspect = x[-1]/y[-1]
 
     # x, y = cell-center coordinates, lengths nx and ny
     X, Y = np.meshgrid(x, y, indexing="ij")   # shape (nx, ny), matches mag
 
-    fig, ax = plt.subplots(figsize=(min(8*aspect,25),6), layout="constrained")
+    fig, ax = plt.subplots(layout="constrained")
     pcm = ax.pcolormesh(X, Y, mag, shading="auto", cmap="viridis")
-    fig.colorbar(pcm, ax=ax, label="|u|",shrink=1/min(aspect**0.5,25))
+    fig.colorbar(pcm, ax=ax, label="|u|")
 
     ax.quiver(X[::s+1, ::s], Y[::s+1, ::s], uC[::s+1, ::s], vC[::s+1, ::s],
-              color="white", width=0.003/(aspect**0.5),scale_units='xy')
+              color="white", width=0.003)
 
-    ax.set_aspect("equal")
+    #ax.set_aspect("equal")
     ax.set_xlabel("x")
     ax.set_ylabel("y")
     plt.title(f'Fluid velocity of simulation type: {type}')
@@ -331,12 +332,13 @@ tStop = 0.3
 problem = 'cavity'
 u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho)
 plot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho, problem)
+print(f'{problem} simulation: \nMaxmimum divergence for prediction: {divStarMax} \nMaxmum discrete divergence: {divMax}')
 
 # Example problem 2
 def f0(x,y):
-    return (-x*y)
+    return np.sin(-x*y)**2
 def p0(x,y):
-    return x+y*100
+    return np.cos(x+y)*100
 gridSize = np.array([4,1])
 nu = 0.01
 rho = 1
@@ -346,10 +348,38 @@ tStop = 2
 problem='channel'
 u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho)
 plot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho, problem)
+print(f'{problem} simulation: \nMaxmimum divergence for prediction: {divStarMax} \nMaxmum discrete divergence: {divMax}')
+
+
+def theory(y):
+    return 123*y
+
+maxU1 = u.max(axis=0)
+y1 = np.linspace(0,gridSize[1],N[1])
+diff1 = np.abs(maxU1-theory(y1))
 
 gridSize = np.array([10,1])
 u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho)
 plot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho, problem)
+print(f'{problem} simulation: \nMaxmimum divergence for prediction: {divStarMax} \nMaxmum discrete divergence: {divMax}')
+
+
+maxU2 = u.max(axis=0)
+y2 = np.linspace(0,gridSize[1],N[1])
+diff2 = np.abs(maxU2-theory(y2))
+
+###################
+# Plot difference between theoretical and simulated
+plotError = False
+if plotError:
+    plt.plot(y1, diff1, label='Smaller grid')
+    plt.plot(y2,diff2,label='Larger grid')
+    plt.grid()
+    plt.xlabel('y')
+    plt.ylabel('Maximum error')
+    plt.legend()
+    plt.title('Maximum computational error')
+    plt.show()
 
 ########################
 # Example problem 3
@@ -367,3 +397,4 @@ tStop = 0.6
 problem = 'step'
 u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho,stepsize)
 plot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho, problem)
+print(f'{problem} simulation: \nMaxmimum divergence for prediction: {divStarMax} \nMaxmum discrete divergence: {divMax}')
