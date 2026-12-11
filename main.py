@@ -60,7 +60,7 @@ def convection(u, v, ug, vg, h):
     return Cu, Cv
 
 def velocity_BC(u, v, H, L, U, problem, stepsize = np.array([0,0]), predictor = False):
-    N1 = u.shape[0]
+    N1 = u.shape[0]-1
     N2 = u.shape[1]
     # Normal velocity at bottom and top walls
     v[:, 0] = 0.0
@@ -77,8 +77,11 @@ def velocity_BC(u, v, H, L, U, problem, stepsize = np.array([0,0]), predictor = 
         if predictor:
             u[-1, :] = u[-2, :]
     elif problem == 'step':
-    # Stationary block in botom left corner
         stepsizeX,stepsizeY = stepsize
+        Is = int(round(stepsizeX*N1/L))
+        Js = int(round(stepsizeY*N2/H))
+    # Stationary block in botom left corner
+        
         # Parabolic inlet velocity
         Hin = H - stepsizeY
         y = (np.arange(N2) + 0.5) * H / N2 
@@ -87,8 +90,8 @@ def velocity_BC(u, v, H, L, U, problem, stepsize = np.array([0,0]), predictor = 
         if predictor:
             u[-1, :] = u[-2, :]
         # Normal velocities at step faces
-        u[:int(stepsizeX*N1/L),:int(stepsizeY*N2/H)] = 0.0
-        v[:int(stepsizeX*N1/L),:int(stepsizeY*N2/H)] = 0.0
+        u[:Is+1,:Js] = 0.0
+        v[:Is,:Js+1] = 0.0
 
 def ghost_values(u, v, U, problem, Is, Js):
     N1 = v.shape[0]
@@ -112,10 +115,10 @@ def ghost_values(u, v, U, problem, Is, Js):
         # Stationary top wall: u = 0
         ug[:, -1] = -u[:, -1]
         # Outlet: dv/dx = 0
-        vg[-1, :] = -v[-1, :]
+        vg[-1, :] = v[-1, :]
         if problem == 'step':
-            ug[:Is, Js] = u[:Is, Js+1]
-            vg[Is, :Js] = v[Is+1, :Js]
+            ug[:Is+1, Js]    = -ug[:Is+1, Js+1]   # wall on top of the step
+            vg[Is, :Js+1]    = -vg[Is+1, :Js+1]   # wall on the step's right side
     return ug, vg
 
 def prediction_step(u, v, p, h, H, L, U, rho, nu, dt, problem, stepsize):
@@ -124,7 +127,7 @@ def prediction_step(u, v, p, h, H, L, U, rho, nu, dt, problem, stepsize):
     Is = int(stepsize[0]/h1)
     Js = int(stepsize[1]/h2)
     # -------------------------------------------------
-    4
+    
     # Step 1: Evaluate spatial differential operators
     # -------------------------------------------------
     ug, vg = ghost_values(u, v, U, problem, Is, Js)
@@ -184,48 +187,30 @@ def projection_step(us, vs, p, h, H, L, U, rho, nu, dt, solve_poisson, problem, 
 def Poisson(Nx, Ny, hx, hy, problem, Is, Js):
     N = Nx*Ny
     A = scipy.sparse.lil_matrix((N,N))
-
-    ax = 1 / hx**2
-    ay = 1 / hy**2
+    ax, ay = 1/hx**2, 1/hy**2
+    solid = lambda i, j: problem == 'step' and i < Is and j < Js
 
     for j in range(Ny):
         for i in range(Nx):
             k = i + Nx*j
-
-            # West neighbor
-            if i > 0:
-                A[k, k-1] = ax
-                A[k, k] -= ax
-            # East neighbor
+            if solid(i, j):
+                A[k,k] = 1.0          # dummy row, rhs will be 0
+                continue
+            if i > 0 and not solid(i-1, j):
+                A[k,k-1] = ax; A[k,k] -= ax
             if i < Nx-1:
-                A[k, k+1] = ax
-                A[k, k] -= ax
+                if not solid(i+1, j):
+                    A[k,k+1] = ax; A[k,k] -= ax
+            elif problem in ('channel', 'step'):
+                A[k,k] -= 2*ax        # phi = 0 at outlet
+            if j > 0 and not solid(i, j-1):
+                A[k,k-Nx] = ay; A[k,k] -= ay
+            if j < Ny-1 and not solid(i, j+1):
+                A[k,k+Nx] = ay; A[k,k] -= ay
 
-            elif problem == 'channel' or problem == 'step': # Dirichlet condition: phi = 0 at outlet
-                A[k, k] -= 2*ax
-
-            # South neighbor
-            if j > 0:
-                A[k, k-Nx] = ay
-                A[k, k] -= ay
-            # North neighbor
-            if j < Ny-1:
-                A[k, k+Nx] = ay
-                A[k, k] -= ay
-
-            if problem == 'step':
-                if j <= Js and i <= Is:
-                    A[k,k] = 0.0
-
-    # Remove the constant null space for the cavity
     if problem == 'cavity':
-        A[0, :] = 0.0
-        A[0, 0] = 1.0
-
-
-    
-
-    # convert A to csc format and return it
+        A[0,:] = 0.0
+        A[0,0] = 1.0
     return A.tocsc()
 
 def time_step(u, v, h, nu, C = 0.5):
@@ -253,13 +238,14 @@ def simulate(gridSize, N, tStop, p0, f0, problemType, U, nu, rho, stepsize = np.
         p = p0(Xp,Yp)
         return h, u, v, p
 
+    
     def solvePoisson(rhs):
         # Ax = rhs
-        x = scipy.sparse.linalg.spsolve(A,rhs)
-        return x
+        return lu.solve(rhs)
 
     h, u, v, p = initialise(gridSize, N, f0, p0)
     A = Poisson(N[0],N[1],h[0],h[1],problemType, stepsize[0]/h[0], stepsize[1]/h[1])
+    lu = scipy.sparse.linalg.splu(A)
 
     t = [0]
     Lx, Ly = gridSize
@@ -288,15 +274,39 @@ def plotDiv(divMax,divMaxStar, t):
     plt.plot(t, divMaxStar)
     plt.show()
 
-def velPlot(u,v, x, y, rho):
+def streamPlot(u,v, x, y, rho,type):
     uCentered = 1/2*(u[1:,:]+u[:-1,:])
     vCentered = 1/2*(v[:,1:]+v[:,:-1])
-    print(x.shape, uCentered.shape,vCentered.shape)
     plt.streamplot(x, y, uCentered.T, vCentered.T, rho)
+    plt.title(f'Fluid stream of simulation type: {type}')
     plt.show()
 
+def velPlot(u, v, x, y,type, s=6):
+    # staggered -> cell centers; both are shape (nx, ny)
+    uC = 0.5 * (u[1:, :] + u[:-1, :])
+    vC = 0.5 * (v[:, 1:] + v[:, :-1])
+    mag = np.hypot(uC, vC)
+    aspect = x[-1]/y[-1]
 
+    # x, y = cell-center coordinates, lengths nx and ny
+    X, Y = np.meshgrid(x, y, indexing="ij")   # shape (nx, ny), matches mag
 
+    fig, ax = plt.subplots(figsize=(min(8*aspect,25),6), layout="constrained")
+    pcm = ax.pcolormesh(X, Y, mag, shading="auto", cmap="viridis")
+    fig.colorbar(pcm, ax=ax, label="|u|",shrink=1/min(aspect**0.5,25))
+
+    ax.quiver(X[::s+1, ::s], Y[::s+1, ::s], uC[::s+1, ::s], vC[::s+1, ::s],
+              color="white", width=0.003/(aspect**0.5),scale_units='xy')
+
+    ax.set_aspect("equal")
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    plt.title(f'Fluid velocity of simulation type: {type}')
+    plt.show()
+
+def plot(u,v,x,y,rho,type):
+    streamPlot(u,v,x,y,rho,type)
+    velPlot(u,v,x,y,type)
 
 
 
@@ -308,32 +318,52 @@ def velPlot(u,v, x, y, rho):
 
 ########################
 # Example problem 1
-# def f0(x,y):
-#     return np.zeros(x.shape)
-# def p0(x,y):
-#     return np.zeros(x.shape)
-# gridSize = np.array([1,1])
-# nu = 0.004
-# rho = 1
-# U = 1
-# N = [100,100]
-# tStop = 0.3
-# u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,'channel',U,nu,rho)
-# velPlot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho)
+def f0(x,y):
+    return np.zeros(x.shape)
+def p0(x,y):
+    return np.zeros(x.shape)
+gridSize = np.array([1,1])
+nu = 0.004
+rho = 1
+U = 1
+N = [100,100]
+tStop = 0.3
+problem = 'cavity'
+u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho)
+plot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho, problem)
 
+# Example problem 2
+def f0(x,y):
+    return (-x*y)
+def p0(x,y):
+    return x+y*100
+gridSize = np.array([4,1])
+nu = 0.01
+rho = 1
+U = 1
+N = [100,100]
+tStop = 2
+problem='channel'
+u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho)
+plot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho, problem)
+
+gridSize = np.array([10,1])
+u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho)
+plot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho, problem)
 
 ########################
-# Example problem 2
+# Example problem 3
 def f0(x,y):
     return np.zeros(x.shape)
 def p0(x,y):
     return np.zeros(x.shape)
 gridSize = np.array([6,1])
 stepsize = np.array([1,0.5])
-nu = 0.004
+nu = 0.05
 rho = 1
-U = 1
-N = [100,100]
-tStop = 0.3
-u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,'step',U,nu,rho,stepsize)
-velPlot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho)
+U = 5
+N = [240,40]
+tStop = 0.6
+problem = 'step'
+u, v, divMax, divStarMax, t = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho,stepsize)
+plot(u,v,np.linspace(0, gridSize[0], N[0]),np.linspace(0, gridSize[1], N[1]),rho, problem)
