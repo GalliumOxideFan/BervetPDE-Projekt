@@ -373,24 +373,32 @@ tStop = 8
 problem='channel'
 u, v, divMax, divStarMax, t, udiff,vdiff = simulate(gridSize, N,tStop,p0,f0,problem,U,nu,rho)
 plot(u,v,gridSize,rho, problem,tStop)
-print(f'{problem} simulation: \nMaxmimum divergence for prediction: {divStarMax} \nMaxmum discrete divergence: {divMax}')
+h2=gridSize[1]/N[1]
+Qin = h2*u[0, :].sum()
+Qout = h2*u[-1, :].sum()
+print(f'{problem} simulation: \nMaxmimum divergence for prediction: {divStarMax} \nMaxmum discrete divergence: {divMax}\nInlet flux - outlet flux: {Qin-Qout}')
 
 
 def theory(y,U,H):
     return -4*U/H**2*y*(y-H)
 
-maxU = u.max(axis=0)
-middle = u[gridSize[0]//2,:]
-y = np.linspace(0,gridSize[1],N[1])
-diffMax = np.abs((maxU-theory(y,U,gridSize[1]))/maxU)*100
-diffMiddle = np.abs((middle-theory(y,U,gridSize[1]))/middle)*100
+crossX=(0.25,0.5,1) # % of L of cross sections to check
+y = (np.arange(N[1])+0.5)*h2
+analytical = theory(y,U,gridSize[1])
+diff = []
+for x in crossX:
+    i = int(round(x*N[0]))         # u-face index: x_i = i*h1 = xf*L
+    e = u[i, :] - analytical
+    diff.append([e, np.abs(e).max()/U,np.sqrt(np.mean(e**2))/np.sqrt(np.mean(analytical**2))])
 
 ###################
 # Plot difference between theoretical and simulated
 plotError = True
 if plotError:
-    plt.plot(y, diffMax, label='Maximum error')
-    plt.plot(y,diffMiddle,label='Error at cross-section')
+    plt.figure(figsize=(8,6))
+    for i in range(len(crossX)):
+        plt.plot(y, diff[i][0], label=f'Error at x = {round(crossX[i]*gridSize[0])}')
+        print(f'Maximum error at x = {crossX[i]}: {diff[i][1]}, L2 error: {diff[i][2]}')
     plt.grid()
     plt.xlabel('y')
     plt.ylabel('Maximum error [%]')
